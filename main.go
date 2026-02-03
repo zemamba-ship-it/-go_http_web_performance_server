@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"log"
 	"net"
 	"runtime"
 	"strconv"
@@ -22,6 +22,7 @@ func (r *xorShift64) next() uint64 {
 
 var precomputedResponses [10000][]byte
 var seedCounter uint64
+var reqCounter uint64
 
 func init() {
 	const headerPrefix = "HTTP/1.1 200 OK\r\nContent-Length: "
@@ -47,13 +48,29 @@ func main() {
 
 	ln, err := net.Listen("tcp4", ":8007")
 	if err != nil {
-		fmt.Printf("Listen error on :8007: %v\n", err)
+		log.Printf("Listen error on :8007: %v\n", err)
 		return
 	}
-	fmt.Println("Full Dynamic JSON Server on :8007")
+	log.Println("Full Dynamic JSON Server on :8007")
+
+	go func() {
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		var prev uint64
+		for range ticker.C {
+			cur := atomic.LoadUint64(&reqCounter)
+			rps := cur - prev
+			prev = cur
+			log.Printf("rps=%d total=%d", rps, cur)
+		}
+	}()
 
 	for {
-		conn, _ := ln.Accept()
+		conn, err := ln.Accept()
+		if err != nil {
+			log.Printf("accept error: %v", err)
+			continue
+		}
 		go func(c net.Conn) {
 			defer c.Close()
 			if tcp, ok := c.(*net.TCPConn); ok {
@@ -73,41 +90,10 @@ func main() {
 			for {
 				n, err := c.Read(tmp)
 				if n > 0 {
-					reqs := 0
-					for i := 0; i < n; i++ {
-						b := tmp[i]
-						switch state {
-						case 0:
-							if b == '\r' {
-								state = 1
-							}
-						case 1:
-							if b == '\n' {
-								state = 2
-							} else if b == '\r' {
-								state = 1
-							} else {
-								state = 0
-							}
-						case 2:
-							if b == '\r' {
-								state = 3
-							} else {
-								state = 0
-							}
-						case 3:
-							if b == '\n' {
-								reqs++
-								state = 0
-							} else if b == '\r' {
-								state = 1
-							} else {
-								state = 0
-							}
-						}
-					}
+					reqs := countRequests(tmp[:n], &state)
 
 					if reqs > 0 {
+						atomic.AddUint64(&reqCounter, uint64(reqs))
 						for j := 0; j < reqs; j++ {
 							randomVal := int(r.next() % 10000)
 							out = append(out, precomputedResponses[randomVal]...)
@@ -133,4 +119,43 @@ func main() {
 			}
 		}(conn)
 	}
+}
+
+func countRequests(data []byte, state *int) int {
+	reqs := 0
+	s := *state
+	for i := 0; i < len(data); i++ {
+		b := data[i]
+		switch s {
+		case 0:
+			if b == '\r' {
+				s = 1
+			}
+		case 1:
+			if b == '\n' {
+				s = 2
+			} else if b == '\r' {
+				s = 1
+			} else {
+				s = 0
+			}
+		case 2:
+			if b == '\r' {
+				s = 3
+			} else {
+				s = 0
+			}
+		case 3:
+			if b == '\n' {
+				reqs++
+				s = 0
+			} else if b == '\r' {
+				s = 1
+			} else {
+				s = 0
+			}
+		}
+	}
+	*state = s
+	return reqs
 }
