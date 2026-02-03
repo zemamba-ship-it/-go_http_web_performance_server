@@ -1,14 +1,27 @@
 package main
 
 import (
+	"log"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestMain(m *testing.M) {
+	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	log.Println("tests: starting")
+	start := time.Now()
+	code := m.Run()
+	log.Printf("tests: finished code=%d duration=%s", code, time.Since(start))
+	os.Exit(code)
+}
 
 func TestCountRequestsSingle(t *testing.T) {
 	req := "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
 	state := 0
+	log.Printf("TestCountRequestsSingle: input_len=%d state=%d", len(req), state)
 	if got := countRequests([]byte(req), &state); got != 1 {
 		t.Fatalf("expected 1 request, got %d", got)
 	}
@@ -20,6 +33,7 @@ func TestCountRequestsSingle(t *testing.T) {
 func TestCountRequestsPipeline(t *testing.T) {
 	req := "GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: y\r\n\r\n"
 	state := 0
+	log.Printf("TestCountRequestsPipeline: input_len=%d state=%d", len(req), state)
 	if got := countRequests([]byte(req), &state); got != 2 {
 		t.Fatalf("expected 2 requests, got %d", got)
 	}
@@ -29,6 +43,7 @@ func TestCountRequestsSplit(t *testing.T) {
 	part1 := "GET / HTTP/1.1\r\nHost: x\r\n\r"
 	part2 := "\n"
 	state := 0
+	log.Printf("TestCountRequestsSplit: part1_len=%d part2_len=%d", len(part1), len(part2))
 	if got := countRequests([]byte(part1), &state); got != 0 {
 		t.Fatalf("expected 0 requests, got %d", got)
 	}
@@ -43,6 +58,7 @@ func TestPrecomputedResponses(t *testing.T) {
 	}
 
 	checkIdx := []int{0, 1, 42, 9999}
+	log.Printf("TestPrecomputedResponses: indices=%v", checkIdx)
 	for _, idx := range checkIdx {
 		resp := string(precomputedResponses[idx])
 		if !strings.HasPrefix(resp, "HTTP/1.1 200 OK\r\nContent-Length: ") {
